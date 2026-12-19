@@ -184,8 +184,8 @@ FORCE_DELIVERY=true npm run dev
    - `NOTION_API_KEY`
    - `NOTION_DATABASE_ID`
    - `GMAIL_SEND_ADDRESS`
-   - `TWITTER_USERNAME` (optional)
-   - `TWITTER_PASSWORD` (optional)
+   - For optional `x_scraper` sources, the old `TWITTER_API_IO_KEY` service has shut down. To use paid X reads, pass `X_TIMELINE_PROVIDER=blipbird` and `BLIPBIRD_API_KEY` to the process. For Actions, map the selector and the new secret into the job environment explicitly. Adding a secret alone does not enable the provider.
+   - Each read fetches one timeline page and, on cache misses, one profile. Remove the new variables to return to the old configuration. Missing credentials let the existing Nitter fallback run.
 
 3. **Test the workflow:**
 

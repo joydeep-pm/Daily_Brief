@@ -2,24 +2,17 @@ import { SourceHandler, SourceConfig, SourceItem } from '../types.js';
 import { TwitterCache } from './twitter-cache.js';
 
 /**
- * Twitter Handler using twitterapi.io REST API
+ * Twitter profile and timeline reader
  * Optimized for minimal credit usage:
  * - Caches user IDs to avoid profile lookups (saves 18 credits/source/run)
  * - Enforces 6s delay between API calls (QPS limit: 1 req per 5s for free users)
  * - No retries on failure to avoid wasting credits
  */
 export class TwitterHandler implements SourceHandler {
-  private apiKey: string;
-  private baseUrl = 'https://api.twitterapi.io';
   private cache: TwitterCache;
   private lastCallTime = 0;
 
   constructor() {
-    const apiKey = process.env.TWITTER_API_IO_KEY;
-    if (!apiKey) {
-      throw new Error('TWITTER_API_IO_KEY not configured in environment variables');
-    }
-    this.apiKey = apiKey;
     this.cache = new TwitterCache();
   }
 
@@ -44,6 +37,17 @@ export class TwitterHandler implements SourceHandler {
       throw new Error(`Twitter source "${source.name}" missing username`);
     }
 
+    // SourceManager constructs every handler. Fail only this source so its Nitter fallback can run.
+    const provider = process.env.X_TIMELINE_PROVIDER || 'twitterapi';
+    if (provider !== 'twitterapi' && provider !== 'blipbird') {
+      throw new Error('Unknown X_TIMELINE_PROVIDER');
+    }
+    const useBlipbird = provider === 'blipbird';
+    const baseUrl = useBlipbird ? 'https://api.blipbird.com' : 'https://api.twitterapi.io';
+    const keyName = useBlipbird ? 'BLIPBIRD_API_KEY' : 'TWITTER_API_IO_KEY';
+    const apiKey = process.env[keyName]?.trim();
+    if (!apiKey) throw new Error(`${keyName} not configured in environment variables`);
+
     try {
       // Step 1: Get user ID (check cache first to save API calls + credits)
       let userId = this.cache.getUserId(source.username);
@@ -53,10 +57,11 @@ export class TwitterHandler implements SourceHandler {
         await this.enforceRateLimit();
 
         const userInfoResponse = await fetch(
-          `${this.baseUrl}/twitter/user/info?userName=${source.username}`,
+          `${baseUrl}/twitter/user/info?userName=${encodeURIComponent(source.username)}`,
           {
+            redirect: 'error',
             headers: {
-              'X-API-Key': this.apiKey,
+              'X-API-Key': apiKey,
               'Accept': 'application/json'
             }
           }
@@ -84,10 +89,11 @@ export class TwitterHandler implements SourceHandler {
       await this.enforceRateLimit();
 
       const timelineResponse = await fetch(
-        `${this.baseUrl}/twitter/user/last_tweets?userId=${userId}`,
+        `${baseUrl}/twitter/user/last_tweets?userId=${encodeURIComponent(userId)}`,
         {
+          redirect: 'error',
           headers: {
-            'X-API-Key': this.apiKey,
+            'X-API-Key': apiKey,
             'Accept': 'application/json'
           }
         }
@@ -98,7 +104,10 @@ export class TwitterHandler implements SourceHandler {
       }
 
       const timelineData = await timelineResponse.json();
-      const tweets = timelineData.data?.tweets || [];
+      const tweets = timelineData.data?.tweets;
+      if (timelineData.status === 'error' || !Array.isArray(tweets)) {
+        throw new Error('Invalid Twitter timeline response');
+      }
       const items: SourceItem[] = [];
       const cutoffTime = lastProcessedTime || new Date(Date.now() - 24 * 60 * 60 * 1000);
 
